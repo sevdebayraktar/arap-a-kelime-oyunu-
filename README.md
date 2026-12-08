@@ -1,2 +1,2 @@
-# arap-a-kelime-oyunu-
+# arapca-kelime-oyunu-
 arapça kelime bulma oyunu 
