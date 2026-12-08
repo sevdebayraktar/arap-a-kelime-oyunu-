@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kamera ile Arapça Kelime Avı Oyunu</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- MediaPipe Hands ve Kamera Kütüphaneleri -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;900&family=Inter:wght@400;600;700;900&display=swap');
+    body {
+      font-family: 'Inter', 'Cairo', sans-serif;
+      background: radial-gradient(circle at top, #0f172a 0%, #050811 100%);
+      color: #f8fafc;
+      overflow-x: hidden;
+    }
+    /* Ayna görüntüsü için canvas yatay çevrilir; metinler JS tarafında düz çizilir */
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-between p-3 sm:p-5">
+
+  <!-- Üst Bilgi ve Seviye Seçim Paneli -->
+  <header class="w-full max-w-5xl flex flex-col md:flex-row items-center justify-between gap-3 bg-slate-900/85 border border-slate-800 backdrop-blur-md px-5 py-3.5 rounded-2xl shadow-xl">
+    <div class="text-center md:text-left">
+      <h1 class="text-xl sm:text-2xl font-black tracking-tight bg-gradient-to-r from-emerald-400 via-teal-300 to-amber-300 bg-clip-text text-transparent">
+        صَيَّادُ الكَلِمَاتِ // ARAPÇA KELİME AVI
+      </h1>
+      <p id="statusText" class="text-xs text-slate-400 mt-0.5">
+        Başlamak için kategoriyi seçin ve kamerayı açın
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-center gap-2.5">
+      <!-- Kategori Seçici -->
+      <select id="langSelect" class="px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs sm:text-sm font-semibold text-slate-100 focus:outline-none focus:border-emerald-400 cursor-pointer">
+        <option value="ar_basic">🇸🇦 Arapça — Günlük & Temel</option>
+        <option value="ar_concepts">🕌 Arapça — Kavramlar & İleri</option>
+      </select>
+
+      <!-- Skor ve Süre -->
+      <div class="px-3.5 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 text-center">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 block">Skor</span>
+        <span id="scoreDisplay" class="text-base sm:text-lg font-black text-emerald-400">0</span>
+      </div>
+      <div class="px-3.5 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 text-center">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 block">Süre</span>
+        <span id="timerDisplay" class="text-base sm:text-lg font-black text-amber-400">75</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hedef Kelime Kartı -->
+  <section class="w-full max-w-5xl mt-3 bg-gradient-to-r from-slate-900 via-emerald-950/50 to-slate-900 border border-emerald-500/30 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-lg">
+    <div class="flex items-center gap-3">
+      <span class="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-xs font-bold text-emerald-300 uppercase">
+        Türkçe Anlamı
+      </span>
+      <h2 id="targetWordDisplay" class="text-2xl sm:text-3xl font-black text-white tracking-wide">
+        ---
+      </h2>
+      <span id="hintDisplay" class="hidden sm:inline-block px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700 text-xs font-medium text-amber-300">
+        Okunuş: ---
+      </span>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <button id="speakBtn" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-emerald-300 transition cursor-pointer flex items-center gap-1.5" title="Hedef kelimenin Arapça telaffuzunu dinle">
+        <span>🔊</span> Arapça Dinle
+      </button>
+      <div id="gestureStatus" class="px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs font-bold text-slate-300">
+        🤏 Çimdik = Yakala
+      </div>
+    </div>
+  </section>
+
+  <!-- Ana Oyun Sahnesi -->
+  <main class="relative w-full max-w-5xl my-3 flex-1 flex items-center justify-center">
+    <div class="relative w-full aspect-[4/3] max-h-[62vh] bg-slate-950 rounded-3xl overflow-hidden border-2 border-slate-800 shadow-2xl">
+      <video id="inputVideo" class="hidden" playsinline></video>
+      <canvas id="gameCanvas"></canvas>
+
+      <!-- Başlangıç / Oyun Sonu Katmanı -->
+      <div id="overlayScreen" class="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-10">
+        <div class="w-16 h-16 mb-3 rounded-2xl bg-gradient-to-br from-emerald-500/20 to-amber-500/20 border border-emerald-400/40 flex items-center justify-center text-3xl font-bold text-emerald-300" style="font-family: 'Cairo', sans-serif;">
+          عربي
+        </div>
+        <h2 id="overlayTitle" class="text-2xl sm:text-3xl font-black text-white mb-2">
+          El Hareketleriyle Arapça Kelime Avı
+        </h2>
+        <p id="overlayDesc" class="text-xs sm:text-sm text-slate-300 max-w-lg mb-6 leading-relaxed">
+          Üst panelde verilen Türkçe kelimenin <strong class="text-emerald-400">Arapça karşılığını</strong> kamerada uçuşan balonlar arasından bulun. İşaret parmağınızı balonun üzerine getirin ve <strong class="text-amber-300">başparmak + işaret parmağınızı birleştirerek (çimdik)</strong> yakalayın!
+        </p>
+        <button id="startBtn" class="px-8 py-3.5 rounded-xl font-extrabold text-slate-950 bg-gradient-to-r from-emerald-400 via-teal-300 to-amber-300 hover:brightness-110 active:scale-95 transition shadow-lg shadow-emerald-500/25 cursor-pointer">
+          Kamerayı Başlat ve Oyna
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Alt Bilgi / Kontrol Çubuğu -->
+  <footer class="w-full max-w-5xl flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 px-1">
+    <span>İpucu: Yanlış balonu yakalamak -5 puan, doğru balonu yakalamak +15 puan kazandırır.</span>
+    <button id="restartBtn" class="hidden px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold border border-slate-700 transition cursor-pointer">
+      Yeniden Başlat
+    </button>
+  </footer>
+
+  <script>
+    // --- DOM REFERANSLARI ---
+    const videoEl = document.getElementById('inputVideo');
+    const canvasEl = document.getElementById('gameCanvas');
+    const ctx = canvasEl.getContext('2d');
+    const statusText = document.getElementById('statusText');
+    const langSelect = document.getElementById('langSelect');
+    const scoreDisplay = document.getElementById('scoreDisplay');
+    const timerDisplay = document.getElementById('timerDisplay');
+    const targetWordDisplay = document.getElementById('targetWordDisplay');
+    const hintDisplay = document.getElementById('hintDisplay');
+    const gestureStatus = document.getElementById('gestureStatus');
+    const overlayScreen = document.getElementById('overlayScreen');
+    const overlayTitle = document.getElementById('overlayTitle');
+    const overlayDesc = document.getElementById('overlayDesc');
+    const startBtn = document.getElementById('startBtn');
+    const restartBtn = document.getElementById('restartBtn');
+    const speakBtn = document.getElementById('speakBtn');
+
+    // --- ARAPÇA KELİME HAVUZLARI (TÜRKÇE -> ARAPÇA + OKUNUŞ İPUCU) ---
+    const VOCABULARY = {
+      ar_basic: [
+        { tr: 'Kitap', foreign: 'كِتَاب', read: 'Kitâb' },
+        { tr: 'Kalem', foreign: 'قَلَم', read: 'Kalem' },
+        { tr: 'Okul', foreign: 'مَدْرَسَة', read: 'Medrese' },
+        { tr: 'Ev', foreign: 'بَيْت', read: 'Beyt' },
+        { tr: 'Su', foreign: 'مَاء', read: 'Mâ' },
+        { tr: 'Ekmek', foreign: 'خُبْز', read: 'Hubz' },
+        { tr: 'Güneş', foreign: 'شَمْس', read: 'Şems' },
+        { tr: 'Ay', foreign: 'قَمَر', read: 'Kamer' },
+        { tr: 'Deniz', foreign: 'بَحْر', read: 'Bahr' },
+        { tr: 'Arkadaş', foreign: 'صَدِيق', read: 'Sadîk' },
+        { tr: 'Öğretmen', foreign: 'مُعَلِّم', read: 'Muallim' },
+        { tr: 'Kapı', foreign: 'بَاب', read: 'Bâb' },
+        { tr: 'Zaman', foreign: 'وَقْت', read: 'Vakt' },
+        { tr: 'Yol', foreign: 'طَرِيق', read: 'Tarîk' },
+        { tr: 'Çiçek', foreign: 'زَهْرَة', read: 'Zehra' },
+        { tr: 'Işık / Nur', foreign: 'نُور', read: 'Nûr' }
+      ],
+      ar_concepts: [
+        { tr: 'Özgürlük', foreign: 'حُرِّيَّة', read: 'Hürriyye' },
+        { tr: 'Başarı', foreign: 'نَجَاح', read: 'Necâh' },
+        { tr: 'Bilgi / İlim', foreign: 'عِلْم', read: 'İlm' },
+        { tr: 'Sabır', foreign: 'صَبْر', read: 'Sabr' },
+        { tr: 'Barış / Esenlik', foreign: 'سَلَام', read: 'Selâm' },
+        { tr: 'Sevgi', foreign: 'مَحَبَّة', read: 'Mahabbe' },
+        { tr: 'Adalet', foreign: 'عَدَالَة', read: 'Adâle' },
+        { tr: 'Hikmet / Bilgelik', foreign: 'حِكْمَة', read: 'Hikme' },
+        { tr: 'Gelecek', foreign: 'مُسْتَقْبَل', read: 'Müstakbel' },
+        { tr: 'Cesaret', foreign: 'شَجَاعَة', read: 'Şecâa' },
+        { tr: 'Umut', foreign: 'أَمَل', read: 'Emel' },
+        { tr: 'Hayat', foreign: 'حَيَاة', read: 'Hayât' },
+        { tr: 'Doğruluk', foreign: 'صِدْق', read: 'Sıdk' },
+        { tr: 'Şükür / Teşekkür', foreign: 'شُكْر', read: 'Şükr' }
+      ]
+    };
+
+    // --- OYUN DURUM DEĞİŞKENLERİ ---
+    let currentLang = 'ar_basic';
+    let isPlaying = false;
+    let cameraStarted = false;
+    let score = 0;
+    let timeLeft = 75;
+    let timerInterval = null;
+    let currentTarget = null;
+
+    let wordBubbles = [];
+    let feedbackEffects = [];
+
+    // El imleci ve çimdik durumu
+    const handCursor = {
+      x: -200,
+      y: -200,
+      active: false,
+      isPinching: false,
+      wasPinching: false
+    };
+
+    // --- SESLİ TELAFFUZ (WEB SPEECH API - ARAPÇA) ---
+    function pronounceWord(word) {
+      if (!('speechSynthesis' in window) || !word) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(word);
+        utterance.lang = 'ar-SA';
+        utterance.rate = 0.88;
+        window.speechSynthesis.speak(utterance);
+      } catch (e) {
+        // Tarayıcı ses sentezleyici kısıtlamalarını sessizce yönet
+      }
+    }
+
+    speakBtn.addEventListener('click', () => {
+      if (currentTarget) {
+        pronounceWord(currentTarget.foreign);
+      }
+    });
+
+    // --- CANVAS BOYUTLANDIRMA ---
+    function resizeCanvas() {
+      const rect = canvasEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        canvasEl.width = rect.width;
+        canvasEl.height = rect.height;
+      }
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    // --- YENİ TUR VE KELİME BALONLARI OLUŞTURMA ---
+    function setupNextRound() {
+      const pool = VOCABULARY[currentLang];
+      const shuffled = [...pool].sort(() => Math.random() - 0.5);
+      currentTarget = shuffled[0];
+      targetWordDisplay.textContent = currentTarget.tr;
+      hintDisplay.textContent = `Okunuş İpucu: ${currentTarget.read}`;
+
+      // 1 doğru + 3 çeldirici kelime seç
+      const roundWords = shuffled.slice(0, 4).sort(() => Math.random() - 0.5);
+
+      const w = canvasEl.width || 800;
+      const h = canvasEl.height || 600;
+      const paddingX = 105;
+      const paddingY = 90;
+
+      wordBubbles = roundWords.map((item, idx) => {
+        // Balonları 4 farklı bölgeye dengeli dağıt
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const zoneW = (w - paddingX * 2) / 2;
+        const zoneH = (h - paddingY * 2) / 2;
+
+        return {
+          text: item.foreign,
+          isCorrect: item.foreign === currentTarget.foreign,
+          x: paddingX + col * zoneW + zoneW * (0.25 + Math.random() * 0.5),
+          y: paddingY + row * zoneH + zoneH * (0.25 + Math.random() * 0.5),
+          vx: (Math.random() - 0.5) * 1.35,
+          vy: (Math.random() - 0.5) * 1.35,
+          radius: 60,
+          hovered: false
+        };
+      });
+    }
+
+    function addFeedback(x, y, text, color) {
+      feedbackEffects.push({
+        x,
+        y,
+        text,
+        color,
+        alpha: 1,
+        vy: -1.8
+      });
+    }
+
+    function startGame() {
+      currentLang = langSelect.value;
+      score = 0;
+      timeLeft = 75;
+      scoreDisplay.textContent = score;
+      timerDisplay.textContent = timeLeft;
+      feedbackEffects = [];
+      isPlaying = true;
+
+      overlayScreen.classList.add('hidden');
+      restartBtn.classList.remove('hidden');
+
+      setupNextRound();
+
+      clearInterval(timerInterval);
+      timerInterval = setInterval(() => {
+        if (!isPlaying) return;
+        timeLeft--;
+        timerDisplay.textContent = timeLeft;
+        if (timeLeft <= 0) {
+          endGame();
+        }
+      }, 1000);
+    }
+
+    function endGame() {
+      isPlaying = false;
+      clearInterval(timerInterval);
+      overlayTitle.textContent = 'Süre Tamamlandı!';
+      overlayDesc.innerHTML = `Kelime pratiğini tamamladın! Toplam Puanın: <strong class="text-emerald-400 text-xl">${score}</strong>`;
+      startBtn.textContent = 'Tekrar Oyna';
+      overlayScreen.classList.remove('hidden');
+    }
+
+    // --- MEDIAPIPE EL ALGILAMA ---
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.65
+    });
+
+    hands.onResults((results) => {
+      const w = canvasEl.width;
+      const h = canvasEl.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // 1. Kamera görüntüsünü yatay aynalayarak çiz (yazıların ters dönmemesi için sadece videoyu çeviriyoruz)
+      if (results.image) {
+        ctx.save();
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(results.image, 0, 0, w, h);
+        ctx.restore();
+
+        // Kontrast artırmak için koyu katman
+        ctx.fillStyle = 'rgba(7, 11, 20, 0.52)';
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // 2. El verilerini işle (ayna koordinatına dönüştürülmüş X: 1 - lm.x)
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const lm = results.multiHandLandmarks[0];
+        statusText.textContent = 'El algılandı • İşaret parmağını kelimenin üzerine getirip çimdik yap!';
+        statusText.className = 'text-xs text-emerald-400 mt-0.5';
+
+        const indexTip = lm[8];
+        const thumbTip = lm[4];
+        const wrist = lm[0];
+        const middleBase = lm[9];
+
+        // Aynalanmış ekran koordinatları
+        const ix = (1 - indexTip.x) * w;
+        const iy = indexTip.y * h;
+        const tx = (1 - thumbTip.x) * w;
+        const ty = thumbTip.y * h;
+
+        // İmleç orta noktası (başparmak ile işaret parmağı arası)
+        const targetX = (ix + tx) / 2;
+        const targetY = (iy + ty) / 2;
+
+        if (!handCursor.active) {
+          handCursor.x = targetX;
+          handCursor.y = targetY;
+        } else {
+          handCursor.x += (targetX - handCursor.x) * 0.45;
+          handCursor.y += (targetY - handCursor.y) * 0.45;
+        }
+        handCursor.active = true;
+
+        // El ölçeğine göre normalize edilmiş çimdik (pinch) tespiti
+        const handScale = Math.hypot((middleBase.x - wrist.x) * w, (middleBase.y - wrist.y) * h) || 80;
+        const pinchDistance = Math.hypot(ix - tx, iy - ty);
+
+        handCursor.wasPinching = handCursor.isPinching;
+        handCursor.isPinching = pinchDistance < handScale * 0.36;
+
+        if (handCursor.isPinching) {
+          gestureStatus.textContent = '🤏 Çimdik: YAKALANDI!';
+          gestureStatus.className = 'px-3 py-2 rounded-xl bg-emerald-950 border border-emerald-500/50 text-xs font-bold text-emerald-300';
+        } else {
+          gestureStatus.textContent = '✋ Açık El: Geziniyor';
+          gestureStatus.className = 'px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs font-bold text-cyan-300';
+        }
+      } else {
+        handCursor.active = false;
+        handCursor.isPinching = false;
+        statusText.textContent = 'Kameraya elinizi gösterin...';
+        statusText.className = 'text-xs text-amber-400 mt-0.5';
+      }
+
+      // 3. Kelime Balonlarını Güncelle ve Düz Metinle Çiz
+      if (isPlaying) {
+        const justPinched = handCursor.isPinching && !handCursor.wasPinching;
+
+        for (let i = wordBubbles.length - 1; i >= 0; i--) {
+          const b = wordBubbles[i];
+          b.x += b.vx;
+          b.y += b.vy;
+
+          // Kenarlardan yumuşak sekme
+          if (b.x < b.radius + 16 || b.x > w - b.radius - 16) b.vx *= -1;
+          if (b.y < b.radius + 16 || b.y > h - b.radius - 16) b.vy *= -1;
+
+          // El imleci balonun üzerinde mi?
+          const dist = handCursor.active ? Math.hypot(handCursor.x - b.x, handCursor.y - b.y) : 9999;
+          b.hovered = dist < b.radius + 16;
+
+          // Balon arka planı
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.hovered ? b.radius + 5 : b.radius, 0, Math.PI * 2);
+          ctx.fillStyle = b.hovered ? 'rgba(14, 165, 233, 0.35)' : 'rgba(15, 23, 42, 0.82)';
+          ctx.fill();
+
+          ctx.lineWidth = b.hovered ? 3.5 : 2;
+          ctx.strokeStyle = b.hovered ? '#34d399' : 'rgba(148, 163, 184, 0.45)';
+          ctx.stroke();
+
+          // Arapça Kelime Metni (Düz, sağdan sola doğru ve Cairo fontu ile net)
+          ctx.save();
+          ctx.direction = 'rtl';
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = 'bold 26px "Cairo", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(b.text, b.x, b.y + 2);
+          ctx.restore();
+
+          // Çimdik hareketiyle seçim kontrolü
+          if (b.hovered && justPinched) {
+            if (b.isCorrect) {
+              score += 15;
+              scoreDisplay.textContent = score;
+              pronounceWord(b.text);
+              addFeedback(b.x, b.y, `✓ ${b.text} (+15)`, '#34d399');
+              setupNextRound();
+              break;
+            } else {
+              score = Math.max(0, score - 5);
+              scoreDisplay.textContent = score;
+              addFeedback(b.x, b.y, '✗ Yanlış (-5)', '#fb7185');
+              wordBubbles.splice(i, 1);
+            }
+          }
+        }
+      }
+
+      // 4. Yüzen Geri Bildirim Yazıları (+15 / -5)
+      for (let i = feedbackEffects.length - 1; i >= 0; i--) {
+        const f = feedbackEffects[i];
+        f.y += f.vy;
+        f.alpha -= 0.025;
+        if (f.alpha <= 0) {
+          feedbackEffects.splice(i, 1);
+          continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = f.alpha;
+        ctx.fillStyle = f.color;
+        ctx.font = '900 20px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(f.text, f.x, f.y);
+        ctx.restore();
+      }
+
+      // 5. El İmleci Çizimi
+      if (handCursor.active) {
+        ctx.beginPath();
+        ctx.arc(handCursor.x, handCursor.y, handCursor.isPinching ? 14 : 22, 0, Math.PI * 2);
+        ctx.strokeStyle = handCursor.isPinching ? '#10b981' : '#facc15';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(handCursor.x, handCursor.y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = handCursor.isPinching ? '#34d399' : '#fef08a';
+        ctx.fill();
+      }
+    });
+
+    // --- OLAY DİNLEYİCİLERİ ---
+    startBtn.addEventListener('click', async () => {
+      resizeCanvas();
+      if (!cameraStarted) {
+        startBtn.disabled = true;
+        startBtn.textContent = 'Kamera Başlatılıyor...';
+        try {
+          const camera = new Camera(videoEl, {
+            onFrame: async () => {
+              await hands.send({ image: videoEl });
+            },
+            width: 640,
+            height: 480
+          });
+          await camera.start();
+          cameraStarted = true;
+          startGame();
+        } catch (err) {
+          statusText.textContent = 'Kamera erişimi reddedildi veya kamera bulunamadı.';
+          statusText.className = 'text-xs text-rose-400 mt-0.5';
+          startBtn.disabled = false;
+          startBtn.textContent = 'Tekrar Dene';
+        }
+      } else {
+        startGame();
+      }
+    });
+
+    restartBtn.addEventListener('click', startGame);
+
+    langSelect.addEventListener('change', () => {
+      currentLang = langSelect.value;
+      if (isPlaying) {
+        setupNextRound();
+      }
+    });
+
+    window.onload = () => {
+      resizeCanvas();
+    };
+  </script>
+</body>
+</html>
